@@ -1,0 +1,110 @@
+- Block size: 64 bits
+- Key size: 80 bits
+- Number of rounds: 31
+- Implementation: One round per clock cycle
+
+- Clock cycles per block: 31 (one per round)
+- Throughput: 1 block per 31 clock cycles
+- Latency: 31 clock cycles from input to output
+
+## Reference
+
+This implementation is based on the original PRESENT paper:
+- A. Bogdanov, L. R. Knudsen, G. Leander, C. Paar, A. Poschmann, M. J. B. Robshaw, Y. Seurin, and C. Vikkelsoe, "PRESENT: An Ultra-Lightweight Block Cipher," in Cryptographic Hardware and Embedded Systems - CHES 2007, Vienna, Austria.
+
+## Files
+
+- `present.v` - Main cipher implementation
+- `sbox.v` - PRESENT S-box implementation
+- `tb_present.v` - Testbench with test vectors
+- `present.vcd` - Waveform dump file
+
+## Test Vectors
+
+The implementation has been verified against the following test vectors from the original paper:
+
+1. Key: 00000000000000000000, Plaintext: 0000000000000000
+   Expected Ciphertext: 5579c1387b228445
+
+2. Key: FFFFFFFFFFFFFFFFFFFF, Plaintext: 0000000000000000
+   Expected Ciphertext: e72c46c0f5945049
+
+3. Key: 00000000000000000000, Plaintext: FFFFFFFFFFFFFFFF
+   Expected Ciphertext: a112ffc72f68417b
+
+## Area Analysis
+
+Synthesis performed using Yosys with the Nangate45nm standard cell library.
+
+### Area
+- Total chip area: 2453.052000 mm^2
+- Core logic area (present module): 2005.374000 mm^2
+- S-box area (per instance): 26.334000 mm^2
+- Total S-boxes: 17 instances
+
+### Cell Usage
+Key components:
+- Flip-flops (DFF_X1): 216
+- Multiplexers (MUX2_X1): 345
+- XOR gates (XOR2_X1): 67
+- AND gates (AND2_X1): 206
+
+The 216 flip-flops likely for the 64-bit state, 80-bit key, a 5-bit round counter for 31 round, and some additional control registers, totaling around 149 bits minimum. Also we have extra 67 flip-flops which could be for some intermediate storage.
+
+### Gate Equivalent (GE) Calculation
+NAND2_X1 area = 0.798000 μm^2
+Total chip area = 2453.052000 μm^2
+
+GE = Total chip area / NAND2_X1 area
+GE = 2453.052000 / 0.798000
+GE = 3074 gates
+
+## Building and Running
+
+1. Simulation:
+```bash
+iverilog tb_present.v present.v sbox.v
+vvp a.out
+```
+
+2. Synthesis:
+```bash
+yosys
+read -sv present.v sbox.v
+synth -top present
+dfflibmap -liberty stdcells.lib
+abc -liberty stdcells.lib
+clean
+stat -liberty stdcells.lib
+write_verilog present_mapped.v
+```
+
+## Interface
+
+The module implements a ready/valid handshake protocol:
+- valid_in & ready_in: Input handshake
+- valid_out & ready_out: Output handshake
+- One encryption operation takes 31 cycles
+- New input can be accepted when ready_in is high
+- Output is valid when valid_out is high
+
+# DPA Countermeasure
+To protect against DPA, which exploits power consumption patterns, this implementation shuffles the S-box inputs using an LFSR:
+- LFSR: An 8-bit LFSR, initialized to 8'hA3, updates each round with the polynomial x^8 + x^4 + x^3 + x^2 + 1. It generates a pseudo-random 8-bit state.
+- Input Shuffling: The 64-bit state (post key addition) is split into 16 nibbles (4-bit segments), paired into 8 groups (e.g., nibbles 0-1, 2-3, ..., 14-15). For each pair, if the corresponding LFSR bit is 1, the nibbles are swapped; if 0, they remain unchanged. These shuffled nibbles feed into 16 parallel S-boxes.
+- After S-box processing, the outputs are un-shuffled using the same LFSR state, swapping pair outputs back if the LFSR bit is 1, ensuring the correct order is restored.
+
+
+### Protected Version Synthesis Results:
+
+-- Total Chip Area: 2716.126000 μm²
+-- Core Logic Area: 2268.448000 μm²
+
+Area:
+    *   Total Area: Increased from 2453.05 mm^2 to 2716.13 mm^2 (11% increase).
+    *   Core Logic Area: Increased from 2005.37 mm^2 to 2268.45 mm^2 (13% increase).
+Gate Equivalent (GE):
+    *   Unprotected GE: 3074 gates (calculated in README)
+    *   Protected GE: 2716.126000 / 0.798000 ≈ 3404 gates (11% increase)
+
+The increase is probably from the LFSR register and the multiplexing needed to conditionally swap the S-box inputs and outputs based on the LFSR state.
